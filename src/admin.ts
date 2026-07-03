@@ -66,6 +66,19 @@ adminRouter.get("/users", async (c) => {
 	const usersList = await c.get("db").select().from(users).limit(100);
 	return c.json(usersList);
 });
+adminRouter.post("/users", async (c) => {
+	const body = await c.req.json();
+	const [newUser] = await c
+		.get("db")
+		.insert(users)
+		.values({
+			email: body.email,
+			displayName: body.displayName,
+			status: body.status || "active",
+		})
+		.returning();
+	return c.json(newUser);
+});
 
 // Apps
 adminRouter.get("/apps", async (c) =>
