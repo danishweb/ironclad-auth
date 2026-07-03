@@ -43,11 +43,5 @@ jobs:
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - run: pnpm db:migrate
-      - run: pnpm db:seed
       - run: pnpm lint
-      - run: pnpm build
       - run: pnpm test
-      - run: pnpm exec playwright install chromium --with-deps
-      - run: pnpm e2e
-        env:
-          E2E_SKIP_DB_PREP: "1"

@@ -79,6 +79,85 @@ describe.skipIf(!hasDb)("token exchange + userinfo (database)", () => {
 			.setIssuedAt(now - 3600)
 			.setExpirationTime(now - 120)
 			.sign(privateKey);
+
+		// Setup mock RBAC data to replace the deleted seed.ts
+		const schema = await import("../db/schema.js");
+		const { eq } = await import("drizzle-orm");
+
+		let [org] = await db
+			.select()
+			.from(schema.orgs)
+			.where(eq(schema.orgs.code, "acme-corp"));
+		if (!org)
+			[org] = await db
+				.insert(schema.orgs)
+				.values({ code: "acme-corp", name: "Acme Corp" })
+				.returning();
+
+		let [app] = await db
+			.select()
+			.from(schema.apps)
+			.where(eq(schema.apps.code, "billing"));
+		if (!app)
+			[app] = await db
+				.insert(schema.apps)
+				.values({ code: "billing", name: "Billing App" })
+				.returning();
+
+		let [appOrg] = await db
+			.select()
+			.from(schema.appsOrgs)
+			.where(eq(schema.appsOrgs.appId, app.id));
+		if (!appOrg)
+			[appOrg] = await db
+				.insert(schema.appsOrgs)
+				.values({ appId: app.id, orgId: org.id })
+				.returning();
+
+		let [role] = await db
+			.select()
+			.from(schema.roles)
+			.where(eq(schema.roles.code, "admin"));
+		if (!role)
+			[role] = await db
+				.insert(schema.roles)
+				.values({ appId: app.id, code: "admin", name: "Admin" })
+				.returning();
+
+		let [priv] = await db
+			.select()
+			.from(schema.privileges)
+			.where(eq(schema.privileges.code, "read:reports"));
+		if (!priv)
+			[priv] = await db
+				.insert(schema.privileges)
+				.values({ appId: app.id, code: "read:reports", name: "Read Reports" })
+				.returning();
+
+		await db
+			.insert(schema.rolePrivileges)
+			.values({ roleId: role.id, privilegeId: priv.id })
+			.onConflictDoNothing();
+
+		let [user] = await db
+			.select()
+			.from(schema.users)
+			.where(eq(schema.users.email, "admin@acme.example"));
+		if (!user)
+			[user] = await db
+				.insert(schema.users)
+				.values({ email: "admin@acme.example", displayName: "Acme Admin" })
+				.returning();
+
+		await db
+			.insert(schema.providerLinks)
+			.values({ provider: "auth0", providerSub: sub, userId: user.id })
+			.onConflictDoNothing();
+
+		await db
+			.insert(schema.memberships)
+			.values({ userId: user.id, appOrgId: appOrg.id, roleId: role.id })
+			.onConflictDoNothing();
 	});
 
 	it("serves JWKS with active signing key metadata", async () => {

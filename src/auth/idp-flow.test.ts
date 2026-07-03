@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
+import * as schema from "../db/schema.js";
 import { createAuth0IdpAdapter } from "./auth0.adapter.js";
 import type { DbClient } from "./resolve-user.js";
 import { resolveOrCreateUser } from "./resolve-user.js";
@@ -45,6 +46,9 @@ describe.skipIf(!hasDb)("IdP integration (database)", () => {
 	it("creates then reuses a user for the same IdP subject", async () => {
 		const sub = `auth0|${randomUUID()}`;
 		const email = `flow-${randomUUID()}@example.com`;
+		await db
+			.insert(schema.users)
+			.values({ email, status: "active", displayName: "Test User" });
 		const first = await resolveOrCreateUser(db, "auth0", sub, email);
 		const second = await resolveOrCreateUser(db, "auth0", sub, email);
 		expect(second.userId).toBe(first.userId);
@@ -60,6 +64,11 @@ describe.skipIf(!hasDb)("IdP integration (database)", () => {
 		const app = createApp({ db, idp: adapter });
 		const uniqueSub = `auth0|${randomUUID()}`;
 		const uniqueEmail = `whoami-${randomUUID()}@example.com`;
+		await db.insert(schema.users).values({
+			email: uniqueEmail,
+			status: "active",
+			displayName: "Test User 2",
+		});
 		const uniqueToken = await new SignJWT({ email: uniqueEmail })
 			.setProtectedHeader({ alg: "RS256", kid })
 			.setIssuer(issuer)

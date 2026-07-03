@@ -1,7 +1,11 @@
 import { createMiddleware } from "hono/factory";
 import { errors } from "jose";
 import type { IdentityProviderAdapter } from "../auth/idp.types.js";
-import { type DbClient, resolveOrCreateUser } from "../auth/resolve-user.js";
+import {
+	type DbClient,
+	resolveOrCreateUser,
+	UserNotInvitedError,
+} from "../auth/resolve-user.js";
 
 export type IdpAuthVariables = {
 	userId: string;
@@ -36,6 +40,9 @@ export function createIdpAuthMiddleware(deps: {
 			if (claims.email) c.set("email", claims.email);
 			await next();
 		} catch (e) {
+			if (e instanceof UserNotInvitedError) {
+				return c.json({ error: "not_invited", message: e.message }, 403);
+			}
 			if (e instanceof errors.JWTExpired) {
 				return c.json({ error: "token_expired" }, 401);
 			}
