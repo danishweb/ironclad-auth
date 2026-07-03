@@ -9,8 +9,16 @@ function syntheticEmail(provider: string, providerSub: string): string {
 	return `idp.${provider}.${safe}@internal.invalid`;
 }
 
+export class UserNotInvitedError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "UserNotInvitedError";
+	}
+}
+
 /**
- * Maps IdP subject to an internal user, creating both rows on first sight.
+ * Maps IdP subject to an internal user.
+ * In strict invite-only mode, the user must already exist in the database.
  */
 export async function resolveOrCreateUser(
 	db: DbClient,
@@ -36,16 +44,17 @@ export async function resolveOrCreateUser(
 			userId = existingLink[0].userId;
 		} else {
 			const email = emailFromToken ?? syntheticEmail(provider, providerSub);
+
 			const [user] = await tx
-				.insert(schema.users)
-				.values({
-					email,
-					displayName: emailFromToken ?? providerSub,
-					status: "active",
-				})
-				.returning();
+				.select()
+				.from(schema.users)
+				.where(eq(schema.users.email, email))
+				.limit(1);
+
 			if (!user) {
-				throw new Error("failed to insert user");
+				throw new UserNotInvitedError(
+					`Access denied: The email ${email} has not been invited to this platform.`,
+				);
 			}
 
 			await tx.insert(schema.providerLinks).values({
@@ -55,114 +64,6 @@ export async function resolveOrCreateUser(
 				email: emailFromToken ?? null,
 			});
 			userId = user.id;
-		}
-
-		// Auto-bootstrap admin if email matches ADMIN_EMAILS
-		const adminEmails = process.env.ADMIN_EMAILS;
-		if (
-			adminEmails &&
-			emailFromToken &&
-			adminEmails
-				.split(",")
-				.map((e) => e.trim())
-				.includes(emailFromToken)
-		) {
-			let [org] = await tx
-				.select()
-				.from(schema.orgs)
-				.where(eq(schema.orgs.code, "system"))
-				.limit(1);
-			if (!org)
-				[org] = await tx
-					.insert(schema.orgs)
-					.values({ code: "system", name: "System Organization" })
-					.returning();
-
-			let [app] = await tx
-				.select()
-				.from(schema.apps)
-				.where(eq(schema.apps.code, "ironclad-admin"))
-				.limit(1);
-			if (!app)
-				[app] = await tx
-					.insert(schema.apps)
-					.values({ code: "ironclad-admin", name: "Ironclad Admin" })
-					.returning();
-
-			let [appOrg] = await tx
-				.select()
-				.from(schema.appsOrgs)
-				.where(
-					and(
-						eq(schema.appsOrgs.appId, app.id),
-						eq(schema.appsOrgs.orgId, org.id),
-					),
-				)
-				.limit(1);
-			if (!appOrg)
-				[appOrg] = await tx
-					.insert(schema.appsOrgs)
-					.values({ appId: app.id, orgId: org.id })
-					.returning();
-
-			let [role] = await tx
-				.select()
-				.from(schema.roles)
-				.where(
-					and(eq(schema.roles.appId, app.id), eq(schema.roles.code, "admin")),
-				)
-				.limit(1);
-			if (!role)
-				[role] = await tx
-					.insert(schema.roles)
-					.values({
-						appId: app.id,
-						code: "admin",
-						name: "Platform Administrator",
-					})
-					.returning();
-
-			let [priv] = await tx
-				.select()
-				.from(schema.privileges)
-				.where(
-					and(
-						eq(schema.privileges.appId, app.id),
-						eq(schema.privileges.code, "manage:platform"),
-					),
-				)
-				.limit(1);
-			if (!priv)
-				[priv] = await tx
-					.insert(schema.privileges)
-					.values({
-						appId: app.id,
-						code: "manage:platform",
-						name: "Manage Platform",
-					})
-					.returning();
-
-			await tx
-				.insert(schema.rolePrivileges)
-				.values({ roleId: role.id, privilegeId: priv.id })
-				.onConflictDoNothing();
-
-			const existingMem = await tx
-				.select()
-				.from(schema.memberships)
-				.where(
-					and(
-						eq(schema.memberships.userId, userId),
-						eq(schema.memberships.appOrgId, appOrg.id),
-						eq(schema.memberships.roleId, role.id),
-					),
-				)
-				.limit(1);
-			if (!existingMem[0]) {
-				await tx
-					.insert(schema.memberships)
-					.values({ userId: userId, appOrgId: appOrg.id, roleId: role.id });
-			}
 		}
 
 		return { userId };
