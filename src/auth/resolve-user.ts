@@ -19,6 +19,8 @@ export async function resolveOrCreateUser(
 	emailFromToken?: string,
 ): Promise<{ userId: string }> {
 	return await db.transaction(async (tx) => {
+		let userId: string;
+
 		const existingLink = await tx
 			.select()
 			.from(schema.providerLinks)
@@ -29,29 +31,31 @@ export async function resolveOrCreateUser(
 				),
 			)
 			.limit(1);
+
 		if (existingLink[0]) {
-			return { userId: existingLink[0].userId };
-		}
+			userId = existingLink[0].userId;
+		} else {
+			const email = emailFromToken ?? syntheticEmail(provider, providerSub);
+			const [user] = await tx
+				.insert(schema.users)
+				.values({
+					email,
+					displayName: emailFromToken ?? providerSub,
+					status: "active",
+				})
+				.returning();
+			if (!user) {
+				throw new Error("failed to insert user");
+			}
 
-		const email = emailFromToken ?? syntheticEmail(provider, providerSub);
-		const [user] = await tx
-			.insert(schema.users)
-			.values({
-				email,
-				displayName: emailFromToken ?? providerSub,
-				status: "active",
-			})
-			.returning();
-		if (!user) {
-			throw new Error("failed to insert user");
+			await tx.insert(schema.providerLinks).values({
+				provider,
+				providerSub,
+				userId: user.id,
+				email: emailFromToken ?? null,
+			});
+			userId = user.id;
 		}
-
-		await tx.insert(schema.providerLinks).values({
-			provider,
-			providerSub,
-			userId: user.id,
-			email: emailFromToken ?? null,
-		});
 
 		// Auto-bootstrap admin if email matches ADMIN_EMAILS
 		const adminEmails = process.env.ADMIN_EMAILS;
@@ -148,7 +152,7 @@ export async function resolveOrCreateUser(
 				.from(schema.memberships)
 				.where(
 					and(
-						eq(schema.memberships.userId, user.id),
+						eq(schema.memberships.userId, userId),
 						eq(schema.memberships.appOrgId, appOrg.id),
 						eq(schema.memberships.roleId, role.id),
 					),
@@ -157,10 +161,10 @@ export async function resolveOrCreateUser(
 			if (!existingMem[0]) {
 				await tx
 					.insert(schema.memberships)
-					.values({ userId: user.id, appOrgId: appOrg.id, roleId: role.id });
+					.values({ userId: userId, appOrgId: appOrg.id, roleId: role.id });
 			}
 		}
 
-		return { userId: user.id };
+		return { userId };
 	});
 }
